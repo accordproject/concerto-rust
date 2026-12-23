@@ -78,15 +78,15 @@ impl Import {
                 namespace,
                 names,
                 aliases,
-            } => {
-                if let Some((_, original)) = aliases.iter().find(|(alias, _)| alias == short) {
-                    return Some(qualify(namespace, original));
-                }
-                if names.iter().any(|n| n == short) {
-                    return Some(qualify(namespace, short));
-                }
-                None
-            }
+            } => names.iter().find_map(|name| {
+                // An aliased type is visible only under its alias, matching
+                // Concerto's importShortNames map (`alias ?? type`).
+                let local = aliases
+                    .iter()
+                    .find(|(_, original)| original == name)
+                    .map_or(name.as_str(), |(alias, _)| alias.as_str());
+                (local == short).then(|| qualify(namespace, name))
+            }),
         }
     }
 }
@@ -209,6 +209,7 @@ mod tests {
         .unwrap();
         assert_eq!(imp.resolve("A").as_deref(), Some("org.acme@1.0.0.A"));
         assert_eq!(imp.resolve("Bee").as_deref(), Some("org.acme@1.0.0.B"));
+        assert_eq!(imp.resolve("B"), None);
         assert_eq!(imp.resolve("C"), None);
     }
 

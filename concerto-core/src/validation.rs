@@ -765,6 +765,45 @@ mod tests {
         assert!(free.is_ok());
     }
 
+    #[test]
+    fn an_aliased_import_is_not_visible_under_its_original_name() {
+        // After `import org.common.{Address as Location}`, a property typed
+        // `Address` is undeclared. Only `Location` refers to the imported type.
+        let imports = serde_json::json!([
+            { "$class": "concerto.metamodel@1.0.0.ImportTypes",
+              "namespace": "org.common@1.0.0", "types": ["Address"],
+              "aliasedTypes": [
+                { "$class": "concerto.metamodel@1.0.0.AliasedType",
+                  "name": "Address", "aliasedName": "Location" }
+              ] }
+        ]);
+        let original = validate_with_imports(
+            imports.clone(),
+            serde_json::json!([concept(serde_json::json!({
+                "name": "Person",
+                "properties": [
+                    { "$class": "concerto.metamodel@1.0.0.ObjectProperty", "name": "home",
+                      "isArray": false, "isOptional": false,
+                      "type": { "$class": "concerto.metamodel@1.0.0.TypeIdentifier", "name": "Address" } }
+                ]
+            }))]),
+        );
+        assert!(original.unwrap_err().to_string().contains("Undeclared type"));
+
+        let aliased = validate_with_imports(
+            imports,
+            serde_json::json!([concept(serde_json::json!({
+                "name": "Person",
+                "properties": [
+                    { "$class": "concerto.metamodel@1.0.0.ObjectProperty", "name": "home",
+                      "isArray": false, "isOptional": false,
+                      "type": { "$class": "concerto.metamodel@1.0.0.TypeIdentifier", "name": "Location" } }
+                ]
+            }))]),
+        );
+        assert!(aliased.is_ok());
+    }
+
     /// Loads `org.a@1.0.0` and `org.a@2.0.0`, then `org.t@1.0.0` with the
     /// given imports, and validates.
     fn validate_importing(imports: serde_json::Value) -> crate::error::Result<()> {
