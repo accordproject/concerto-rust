@@ -185,6 +185,11 @@ fn check_identifier(
             "Identifying fields cannot be optional: {field_name}"
         )));
     }
+    if field.is_array() {
+        return Err(failed(format!(
+            "Identifying fields cannot be arrays: {field_name}"
+        )));
+    }
     if !is_string_typed(manager, namespace, field) {
         return Err(failed(format!(
             "Class {} identifier {field_name} must be a String or a String-based scalar",
@@ -1010,6 +1015,22 @@ mod tests {
             err.unwrap_err()
                 .to_string()
                 .contains("Identifying fields cannot be optional")
+        );
+    }
+
+    #[test]
+    fn array_identifier_fails() {
+        let err = validate(serde_json::json!([concept(serde_json::json!({
+            "name": "Product",
+            "identified": { "$class": "concerto.metamodel@1.0.0.IdentifiedBy", "name": "productId" },
+            "properties": [
+                { "$class": "concerto.metamodel@1.0.0.StringProperty", "name": "productId", "isArray": true, "isOptional": false }
+            ]
+        }))]));
+        assert!(
+            err.unwrap_err()
+                .to_string()
+                .contains("Identifying fields cannot be arrays")
         );
     }
 
