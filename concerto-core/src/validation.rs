@@ -236,15 +236,17 @@ fn check_property_type(
         )));
     }
 
-    let target = resolve(
+    let target_fqn = resolve(
         manager,
         namespace,
         &type_identifier.name,
         type_identifier.namespace.as_deref(),
-    )
-    .and_then(|fqn| manager.get_declaration(&fqn).ok());
+    );
+    let target = target_fqn
+        .as_deref()
+        .and_then(|fqn| manager.get_declaration(fqn).ok());
 
-    let Some(target) = target else {
+    let (Some(target_fqn), Some(target)) = (target_fqn, target) else {
         return Err(failed(format!(
             "Undeclared type {} referenced by {}.{}",
             type_identifier.name,
@@ -254,9 +256,11 @@ fn check_property_type(
     };
 
     if property.is_relationship() {
-        let identifiable = target
-            .as_class()
-            .is_some_and(ClassDeclaration::is_identified);
+        let identifiable = if target.is_class_declaration() {
+            manager.is_identified(&target_fqn)?
+        } else {
+            false
+        };
         if !identifiable {
             return Err(failed(format!(
                 "Relationship {} on {} must be to a class that has an identifier",
@@ -342,23 +346,25 @@ fn check_identity_matches_super(
     let Some(super_type) = class.super_type() else {
         return Ok(());
     };
-    let super_class = resolve(
+    let Some(super_fqn) = resolve(
         manager,
         namespace,
         &super_type.name,
         super_type.namespace.as_deref(),
-    )
-    .and_then(|fqn| manager.get_declaration(&fqn).ok())
-    .and_then(Declaration::as_class);
-    let Some(super_class) = super_class else {
+    ) else {
         return Ok(());
     };
-    if let Some(field) = super_class.identifier_field_name() {
-        return Err(failed(format!(
-            "Super type {} has an explicit identifier {field} that {} cannot redeclare",
-            super_type.name,
-            class.name()
-        )));
+    let Ok(chain) = manager.super_chain(&super_fqn) else {
+        return Ok(());
+    };
+    for (_, ancestor) in chain {
+        if let Some(field) = ancestor.identifier_field_name() {
+            return Err(failed(format!(
+                "Super type {} has an explicit identifier {field} that {} cannot redeclare",
+                ancestor.name(),
+                class.name()
+            )));
+        }
     }
     Ok(())
 }
@@ -577,6 +583,36 @@ mod tests {
                     { "$class": "concerto.metamodel@1.0.0.RelationshipProperty", "name": "car",
                       "isArray": false, "isOptional": false,
                       "type": { "$class": "concerto.metamodel@1.0.0.TypeIdentifier", "name": "Vehicle" } }
+                ]
+            }))
+        ]));
+        assert!(err.is_ok());
+    }
+
+    #[test]
+    fn relationship_to_subclass_of_identified_class_passes() {
+        let err = validate(serde_json::json!([
+            {
+                "$class": "concerto.metamodel@1.0.0.AssetDeclaration",
+                "name": "Vehicle", "isAbstract": false,
+                "identified": { "$class": "concerto.metamodel@1.0.0.IdentifiedBy", "name": "vin" },
+                "properties": [
+                    { "$class": "concerto.metamodel@1.0.0.StringProperty", "name": "vin",
+                      "isArray": false, "isOptional": false }
+                ]
+            },
+            {
+                "$class": "concerto.metamodel@1.0.0.AssetDeclaration",
+                "name": "Car", "isAbstract": false,
+                "superType": { "$class": "concerto.metamodel@1.0.0.TypeIdentifier", "name": "Vehicle" },
+                "properties": []
+            },
+            concept(serde_json::json!({
+                "name": "Order",
+                "properties": [
+                    { "$class": "concerto.metamodel@1.0.0.RelationshipProperty", "name": "car",
+                      "isArray": false, "isOptional": false,
+                      "type": { "$class": "concerto.metamodel@1.0.0.TypeIdentifier", "name": "Car" } }
                 ]
             }))
         ]));
@@ -820,6 +856,35 @@ mod tests {
             import_of("org.a@2.0.0", "Y")
         ]));
         assert!(err.unwrap_err().to_string().contains("different versions"));
+    }
+
+    #[test]
+    fn a_system_identifier_may_not_transitively_extend_an_explicit_one() {
+        let err = validate(serde_json::json!([
+            {
+                "$class": "concerto.metamodel@1.0.0.ConceptDeclaration", "name": "Explicit",
+                "isAbstract": false,
+                "identified": { "$class": "concerto.metamodel@1.0.0.IdentifiedBy", "name": "code" },
+                "properties": [
+                    { "$class": "concerto.metamodel@1.0.0.StringProperty", "name": "code",
+                      "isArray": false, "isOptional": false }
+                ]
+            },
+            {
+                "$class": "concerto.metamodel@1.0.0.ConceptDeclaration", "name": "Mid",
+                "isAbstract": false,
+                "superType": { "$class": "concerto.metamodel@1.0.0.TypeIdentifier", "name": "Explicit" },
+                "properties": []
+            },
+            {
+                "$class": "concerto.metamodel@1.0.0.AssetDeclaration", "name": "Systemic",
+                "isAbstract": false,
+                "superType": { "$class": "concerto.metamodel@1.0.0.TypeIdentifier", "name": "Mid" },
+                "identified": { "$class": "concerto.metamodel@1.0.0.Identified" },
+                "properties": []
+            }
+        ]));
+        assert!(err.unwrap_err().to_string().contains("cannot redeclare"));
     }
 
     #[test]
