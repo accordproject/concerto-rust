@@ -123,9 +123,17 @@ impl ModelManager {
         }
     }
 
+    /// Returns `true` if `fqn` or any of its super types has an identifier.
+    pub fn is_identified(&self, fqn: &str) -> Result<bool> {
+        Ok(self
+            .super_chain(fqn)?
+            .into_iter()
+            .any(|(_, class)| class.is_identified()))
+    }
+
     /// Walks a class's inheritance chain, handing back each
     /// `(full-name, declaration)` pair from the type up to its root.
-    fn super_chain(&self, fqn: &str) -> Result<Vec<(String, &ClassDeclaration)>> {
+    pub(crate) fn super_chain(&self, fqn: &str) -> Result<Vec<(String, &ClassDeclaration)>> {
         let mut chain = Vec::new();
         let mut visited = HashSet::new();
         let mut current = fqn.to_string();
@@ -290,5 +298,32 @@ mod tests {
     fn get_all_properties_on_enum_errors() {
         let mgr = manager();
         assert!(mgr.get_all_properties("org.example@1.0.0.Color").is_err());
+    }
+
+    #[test]
+    fn is_identified_walks_super_chain() {
+        let mut mgr = ModelManager::new().unwrap();
+        mgr.add_model(
+            &serde_json::json!({
+                "$class": "concerto.metamodel@1.0.0.Model",
+                "namespace": "org.id@1.0.0",
+                "declarations": [
+                    { "$class": "concerto.metamodel@1.0.0.ConceptDeclaration", "name": "Unidentified", "isAbstract": false, "properties": [] },
+                    { "$class": "concerto.metamodel@1.0.0.ConceptDeclaration", "name": "Base", "isAbstract": false,
+                      "identified": { "$class": "concerto.metamodel@1.0.0.IdentifiedBy", "name": "id" },
+                      "properties": [
+                        { "$class": "concerto.metamodel@1.0.0.StringProperty", "name": "id", "isArray": false, "isOptional": false }
+                      ] },
+                    { "$class": "concerto.metamodel@1.0.0.ConceptDeclaration", "name": "Derived", "isAbstract": false,
+                      "superType": { "$class": "concerto.metamodel@1.0.0.TypeIdentifier", "name": "Base" },
+                      "properties": [] }
+                ]
+            }),
+            None,
+        )
+        .unwrap();
+        assert!(!mgr.is_identified("org.id@1.0.0.Unidentified").unwrap());
+        assert!(mgr.is_identified("org.id@1.0.0.Base").unwrap());
+        assert!(mgr.is_identified("org.id@1.0.0.Derived").unwrap());
     }
 }
